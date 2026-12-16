@@ -1,0 +1,6 @@
+package com.vsink.app.model
+import kotlinx.coroutines.flow.*
+object VSinkProtocol { const val AUDIO_PORT = 50005; const val CONTROL_PORT = 50006; const val SAMPLE_RATE = 48000; const val FRAME_SAMPLES = 480; const val BYTES_PER_FRAME = 960; const val HEADER_SIZE = 16 }
+data class ConnectedPeer(val ip: String, val deviceName: String, val btDeviceName: String, val lastSeenMs: Long)
+data class VSinkUiState(val mode: String = "IDLE", val isStreaming: Boolean = false, val isCallPaused: Boolean = false, val localIp: String = "0.0.0.0", val activeBtOutput: String = "Phone Speaker", val rmsAmplitude: Float = 0f, val syncDelayMs: Int = 120, val listenerVolume: Float = 1.0f, val packetsCount: Long = 0L, val connectedPeers: List<ConnectedPeer> = emptyList(), val statusLog: String = "Ready. Connect all phones to same Wi-Fi/Hotspot.")
+object VSinkRepository { private val _state = MutableStateFlow(VSinkUiState()); val state: StateFlow<VSinkUiState> = _state; fun update(block: (VSinkUiState) -> VSinkUiState) { _state.value = block(_state.value) } }
