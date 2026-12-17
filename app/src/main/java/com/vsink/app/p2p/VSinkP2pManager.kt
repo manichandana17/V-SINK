@@ -5,12 +5,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.location.LocationManager
+import android.net.wifi.WifiManager
 import android.net.wifi.WpsInfo
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import com.vsink.app.model.P2pDiscoveredDevice
 import com.vsink.app.model.VSinkRepository
 
@@ -19,6 +23,7 @@ class VSinkP2pManager(private val context: Context) {
         context.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
     private var channel: WifiP2pManager.Channel? =
         manager?.initialize(context, Looper.getMainLooper(), null)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val receiver = object : BroadcastReceiver() {
         @SuppressLint("MissingPermission")
@@ -53,8 +58,6 @@ class VSinkP2pManager(private val context: Context) {
                                     statusLog = "Offline Wi-Fi Direct Linked ($role)"
                                 )
                             }
-                        } else {
-                            VSinkRepository.update { it.copy(p2pStatus = "P2P Disconnected") }
                         }
                     }
                 }
@@ -79,13 +82,37 @@ class VSinkP2pManager(private val context: Context) {
         try { context.unregisterReceiver(receiver) } catch (_: Exception) { }
     }
 
+    private fun checkPrereqs(): Boolean {
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        if (!wifi.isWifiEnabled) {
+            VSinkRepository.update { it.copy(p2pStatus = "Turn Wi-Fi ON first! Opening Wi-Fi...") }
+            try {
+                context.startActivity(Intent(Settings.Panel.ACTION_WIFI).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) { }
+            return false
+        }
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val gpsOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) lm.isLocationEnabled else true
+        if (!gpsOn) {
+            VSinkRepository.update { it.copy(p2pStatus = "Turn Location (GPS) ON for Wi-Fi Direct!") }
+            try {
+                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) { }
+            return false
+        }
+        return true
+    }
+
     @SuppressLint("MissingPermission")
     fun createOfflineGroup() {
+        if (!checkPrereqs()) return
         val mgr = manager ?: return
         val ch = channel ?: return
+        VSinkRepository.update { it.copy(p2pStatus = "Starting P2P Group...") }
+        mgr.stopPeerDiscovery(ch, null)
         mgr.removeGroup(ch, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() { startGroupInternal() }
-            override fun onFailure(reason: Int) { startGroupInternal() }
+            override fun onSuccess() { mainHandler.postDelayed({ startGroupInternal() }, 300) }
+            override fun onFailure(reason: Int) { mainHandler.postDelayed({ startGroupInternal() }, 300) }
         })
     }
 
@@ -104,26 +131,35 @@ class VSinkP2pManager(private val context: Context) {
                 }
             }
             override fun onFailure(reason: Int) {
-                VSinkRepository.update {
-                    it.copy(p2pStatus = "P2P Error ($reason) - Turn Wi-Fi ON")
-                }
+                val msg = if (reason == 2) "Radio Busy - Wait 2s & tap Create P2P Group again" else "P2P Error ($reason)"
+                VSinkRepository.update { it.copy(p2pStatus = msg) }
             }
         })
     }
 
     @SuppressLint("MissingPermission")
     fun discoverPeers() {
+        if (!checkPrereqs()) return
         val mgr = manager ?: return
         val ch = channel ?: return
         VSinkRepository.update { it.copy(p2pStatus = "Scanning nearby P2P hosts...") }
+        mgr.stopPeerDiscovery(ch, object : WifiP2pManager.ActionListener {
+            override fun onSuccess() { mainHandler.postDelayed({ startScanInternal() }, 250) }
+            override fun onFailure(reason: Int) { mainHandler.postDelayed({ startScanInternal() }, 250) }
+        })
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startScanInternal() {
+        val mgr = manager ?: return
+        val ch = channel ?: return
         mgr.discoverPeers(ch, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
                 VSinkRepository.update { it.copy(p2pStatus = "Scanning P2P peers...") }
             }
             override fun onFailure(reason: Int) {
-                VSinkRepository.update {
-                    it.copy(p2pStatus = "Scan failed ($reason) - Turn Wi-Fi ON")
-                }
+                val msg = if (reason == 2) "Scan Busy - Wait 2s & tap Scan again" else "Scan failed ($reason)"
+                VSinkRepository.update { it.copy(p2pStatus = msg) }
             }
         })
     }
@@ -140,7 +176,7 @@ class VSinkP2pManager(private val context: Context) {
         VSinkRepository.update { it.copy(p2pStatus = "Connecting to Host...") }
         mgr.connect(ch, config, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
-                VSinkRepository.update { it.copy(p2pStatus = "Invited Host! Accept on Host if prompted.") }
+                VSinkRepository.update { it.copy(p2pStatus = "Invited Host! Tap Accept on Host phone.") }
             }
             override fun onFailure(reason: Int) {
                 VSinkRepository.update { it.copy(p2pStatus = "Connect failed ($reason)") }

@@ -95,6 +95,7 @@ fun VSinkDashboard(p2pManager: VSinkP2pManager) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
             perms.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            perms.add(Manifest.permission.ACCESS_FINE_LOCATION)
         } else {
             perms.add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
@@ -116,7 +117,7 @@ fun VSinkDashboard(p2pManager: VSinkP2pManager) {
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0D1117)) {
-        Column(modifier = Modifier.padding(16.dp).fillMaxSize()) {
+        Column(modifier = Modifier.statusBarsPadding().padding(16.dp).fillMaxSize()) {
             Text("V-SINK", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color(0xFF58A6FF))
             Text("Universal Multi-Device Synchronized Audio (Wi-Fi Direct)", fontSize = 12.sp, color = Color.Gray)
 
