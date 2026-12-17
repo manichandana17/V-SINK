@@ -16,8 +16,7 @@ data class ConnectedPeer(
     val ip: String,
     val deviceName: String,
     val btDeviceName: String,
-    val lastSeenMs: Long,
-    val remoteVolume: Float = 1.0f
+    val lastSeenMs: Long
 )
 
 data class P2pDiscoveredDevice(
@@ -30,16 +29,13 @@ data class VSinkUiState(
     val mode: String = "IDLE",
     val isStreaming: Boolean = false,
     val isCallPaused: Boolean = false,
-    val isCaptureBlocked: Boolean = false,
-    val showSpotifyTab: Boolean = false,
     val localIp: String = "0.0.0.0",
     val activeBtOutput: String = "Phone Speaker",
     val p2pStatus: String = "P2P Idle (Offline Ready)",
-    val p2pGroupOwnerIp: String = "",
     val wifiBound: Boolean = false,
     val discoveredP2pDevices: List<P2pDiscoveredDevice> = emptyList(),
     val rmsAmplitude: Float = 0f,
-    val syncDelayMs: Int = 110,
+    val syncDelayMs: Int = 120,
     val listenerVolume: Float = 1.0f,
     val packetsCount: Long = 0L,
     val connectedPeers: List<ConnectedPeer> = emptyList(),

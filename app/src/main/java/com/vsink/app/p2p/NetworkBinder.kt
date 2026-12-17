@@ -9,7 +9,7 @@ import java.net.DatagramSocket
 
 object NetworkBinder {
     @Suppress("DEPRECATION")
-    fun findWifiOrP2pNetwork(context: Context): Network? {
+    fun findWifiNetwork(context: Context): Network? {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         return cm.allNetworks.firstOrNull { net ->
             val caps = cm.getNetworkCapabilities(net)
@@ -17,10 +17,10 @@ object NetworkBinder {
         }
     }
 
-    fun forceBindProcessAndSocket(context: Context, socket: DatagramSocket? = null): Boolean {
+    fun bindWifi(context: Context, socket: DatagramSocket? = null): Boolean {
         return try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val wifiNet = findWifiOrP2pNetwork(context)
+            val wifiNet = findWifiNetwork(context)
             if (wifiNet != null) {
                 cm.bindProcessToNetwork(wifiNet)
                 socket?.let { wifiNet.bindSocket(it) }
@@ -35,7 +35,7 @@ object NetworkBinder {
         }
     }
 
-    fun releaseBinding(context: Context) {
+    fun release(context: Context) {
         try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             cm.bindProcessToNetwork(null)

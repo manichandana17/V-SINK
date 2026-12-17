@@ -28,7 +28,7 @@ class VSinkP2pManager(private val context: Context) {
                     manager?.requestPeers(channel) { peers ->
                         val mapped = peers.deviceList.map { dev ->
                             P2pDiscoveredDevice(
-                                name = dev.deviceName.ifBlank { "Android Device" },
+                                name = dev.deviceName.ifBlank { "Android Phone" },
                                 macAddress = dev.deviceAddress,
                                 status = statusText(dev.status)
                             )
@@ -36,7 +36,7 @@ class VSinkP2pManager(private val context: Context) {
                         VSinkRepository.update {
                             it.copy(
                                 discoveredP2pDevices = mapped,
-                                p2pStatus = "Found ${mapped.size} nearby P2P device(s)"
+                                p2pStatus = "Found ${mapped.size} P2P device(s)"
                             )
                         }
                     }
@@ -45,19 +45,16 @@ class VSinkP2pManager(private val context: Context) {
                     manager?.requestConnectionInfo(channel) { info ->
                         if (info != null && info.groupFormed) {
                             val ownerIp = info.groupOwnerAddress?.hostAddress ?: "192.168.49.1"
-                            NetworkBinder.forceBindProcessAndSocket(context)
-                            val role = if (info.isGroupOwner) "Group Owner ($ownerIp)" else "Connected to Host ($ownerIp)"
+                            NetworkBinder.bindWifi(context)
+                            val role = if (info.isGroupOwner) "Host Group ($ownerIp)" else "Connected ($ownerIp)"
                             VSinkRepository.update {
                                 it.copy(
                                     p2pStatus = "P2P Linked: $role",
-                                    p2pGroupOwnerIp = ownerIp,
-                                    statusLog = "Offline P2P Active ($role)"
+                                    statusLog = "Offline Wi-Fi Direct Linked ($role)"
                                 )
                             }
                         } else {
-                            VSinkRepository.update {
-                                it.copy(p2pStatus = "P2P Disconnected", p2pGroupOwnerIp = "")
-                            }
+                            VSinkRepository.update { it.copy(p2pStatus = "P2P Disconnected") }
                         }
                     }
                 }
@@ -70,7 +67,6 @@ class VSinkP2pManager(private val context: Context) {
             addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
             addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
             addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
-            addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -99,18 +95,17 @@ class VSinkP2pManager(private val context: Context) {
         val ch = channel ?: return
         mgr.createGroup(ch, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
-                NetworkBinder.forceBindProcessAndSocket(context)
+                NetworkBinder.bindWifi(context)
                 VSinkRepository.update {
                     it.copy(
                         p2pStatus = "Host P2P Group Ready (192.168.49.1)",
-                        p2pGroupOwnerIp = "192.168.49.1",
-                        statusLog = "Host P2P Group Created. Friends can scan & tap your phone!"
+                        statusLog = "Host Group Active! Friends can tap Scan P2P Hosts."
                     )
                 }
             }
             override fun onFailure(reason: Int) {
                 VSinkRepository.update {
-                    it.copy(p2pStatus = "P2P Group Error ($reason) - Ensure Wi-Fi is ON")
+                    it.copy(p2pStatus = "P2P Error ($reason) - Turn Wi-Fi ON")
                 }
             }
         })
@@ -120,7 +115,7 @@ class VSinkP2pManager(private val context: Context) {
     fun discoverPeers() {
         val mgr = manager ?: return
         val ch = channel ?: return
-        VSinkRepository.update { it.copy(p2pStatus = "Scanning for nearby V-SINK hosts...") }
+        VSinkRepository.update { it.copy(p2pStatus = "Scanning nearby P2P hosts...") }
         mgr.discoverPeers(ch, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
                 VSinkRepository.update { it.copy(p2pStatus = "Scanning P2P peers...") }
@@ -145,7 +140,7 @@ class VSinkP2pManager(private val context: Context) {
         VSinkRepository.update { it.copy(p2pStatus = "Connecting to Host...") }
         mgr.connect(ch, config, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
-                VSinkRepository.update { it.copy(p2pStatus = "Invitation sent! Approve on Host if prompted.") }
+                VSinkRepository.update { it.copy(p2pStatus = "Invited Host! Accept on Host if prompted.") }
             }
             override fun onFailure(reason: Int) {
                 VSinkRepository.update { it.copy(p2pStatus = "Connect failed ($reason)") }
@@ -157,14 +152,14 @@ class VSinkP2pManager(private val context: Context) {
         val mgr = manager ?: return
         val ch = channel ?: return
         mgr.removeGroup(ch, null)
-        NetworkBinder.releaseBinding(context)
+        NetworkBinder.release(context)
         VSinkRepository.update {
-            it.copy(p2pStatus = "P2P Idle", p2pGroupOwnerIp = "", discoveredP2pDevices = emptyList())
+            it.copy(p2pStatus = "P2P Idle", discoveredP2pDevices = emptyList())
         }
     }
 
     private fun statusText(status: Int): String = when (status) {
-        WifiP2pDevice.AVAILABLE -> "Available (Tap to Join)"
+        WifiP2pDevice.AVAILABLE -> "Available (Tap to Connect)"
         WifiP2pDevice.INVITED -> "Invited"
         WifiP2pDevice.CONNECTED -> "Connected"
         WifiP2pDevice.FAILED -> "Failed"

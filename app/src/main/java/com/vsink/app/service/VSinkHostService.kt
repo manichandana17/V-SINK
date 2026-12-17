@@ -35,23 +35,9 @@ class VSinkHostService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            "STOP" -> { stopSelf(); return START_NOT_STICKY }
-            "SET_PEER_VOL" -> {
-                val ip = intent.getStringExtra("IP") ?: return START_NOT_STICKY
-                val vol = intent.getFloatExtra("VOL", 1.0f).coerceIn(0f, 1f)
-                peers[ip]?.let { peers[ip] = it.copy(remoteVolume = vol) }
-                syncPeersToUi()
-                sendControlCommand(ip, "VOL|$vol")
-                return START_NOT_STICKY
-            }
-            "KICK_PEER" -> {
-                val ip = intent.getStringExtra("IP") ?: return START_NOT_STICKY
-                peers.remove(ip)
-                syncPeersToUi()
-                sendControlCommand(ip, "KICK")
-                return START_NOT_STICKY
-            }
+        if (intent?.action == "STOP") {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
@@ -66,8 +52,8 @@ class VSinkHostService : Service() {
         val channel = NotificationChannel(channelId, "V-SINK Host", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("V-SINK Offline Host Active")
-            .setContentText("Streaming synchronized audio over Wi-Fi Direct")
+            .setContentTitle("V-SINK Host Active")
+            .setContentText("Broadcasting audio over Wi-Fi Direct")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .build()
 
@@ -85,17 +71,6 @@ class VSinkHostService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
-    }
-
-    private fun sendControlCommand(targetIp: String, cmd: String) {
-        scope.launch {
-            try {
-                val bytes = cmd.toByteArray()
-                controlSocket?.send(
-                    DatagramPacket(bytes, bytes.size, InetAddress.getByName(targetIp), VSinkProtocol.CONTROL_PORT)
-                )
-            } catch (_: Exception) { }
-        }
     }
 
     @SuppressLint("MissingPermission")
@@ -130,8 +105,8 @@ class VSinkHostService : Service() {
         udpSocket = DatagramSocket().apply { broadcast = true }
         controlSocket = DatagramSocket(VSinkProtocol.CONTROL_PORT).apply { broadcast = true }
 
-        NetworkBinder.forceBindProcessAndSocket(this, udpSocket)
-        NetworkBinder.forceBindProcessAndSocket(this, controlSocket)
+        NetworkBinder.bindWifi(this, udpSocket)
+        NetworkBinder.bindWifi(this, controlSocket)
 
         audioRecord?.startRecording()
         VSinkRepository.update {
@@ -150,8 +125,7 @@ class VSinkHostService : Service() {
                         val devName = parts.getOrElse(1) { "Listener" }
                         val btName = parts.getOrElse(2) { "Bluetooth Audio" }
                         val ip = pkt.address.hostAddress ?: continue
-                        val existingVol = peers[ip]?.remoteVolume ?: 1.0f
-                        peers[ip] = ConnectedPeer(ip, devName, btName, System.currentTimeMillis(), existingVol)
+                        peers[ip] = ConnectedPeer(ip, devName, btName, System.currentTimeMillis())
                         syncPeersToUi()
                     }
                 } catch (_: Exception) { }
@@ -163,9 +137,8 @@ class VSinkHostService : Service() {
             val packetBytes = ByteArray(VSinkProtocol.HEADER_SIZE + VSinkProtocol.BYTES_PER_FRAME)
             val headerBuf = ByteBuffer.wrap(packetBytes)
             val globalBcast = InetAddress.getByName("255.255.255.255")
-            val p2pSubnetBcast = InetAddress.getByName("192.168.49.255")
+            val p2pBcast = InetAddress.getByName("192.168.49.255")
             var seq = 0
-            var silentFramesWithMusic = 0
 
             while (isActive) {
                 val mode = audioManager.mode
@@ -196,31 +169,13 @@ class VSinkHostService : Service() {
                     }
                     val rms = (sqrt(sum / (read / 2)) / 32768.0).toFloat().coerceIn(0f, 1f)
 
-                    // Detect if Spotify/Netflix is playing but Android blocks capture (zeroes PCM)
-                    if (rms < 0.0001f && audioManager.isMusicActive) {
-                        silentFramesWithMusic++
-                        if (silentFramesWithMusic == 150) { // ~1.5 seconds of blocked audio
-                            VSinkRepository.update {
-                                it.copy(
-                                    isCaptureBlocked = true,
-                                    statusLog = "Protected App (Spotify) blocked capture! Tap 'Spotify Web' tab."
-                                )
-                            }
-                        }
-                    } else if (rms >= 0.0005f) {
-                        silentFramesWithMusic = 0
-                        if (VSinkRepository.state.value.isCaptureBlocked) {
-                            VSinkRepository.update { it.copy(isCaptureBlocked = false) }
-                        }
-                    }
-
                     headerBuf.clear()
                     headerBuf.putInt(0x56534E4B)
                     headerBuf.putInt(seq++)
                     headerBuf.putLong(System.nanoTime())
                     System.arraycopy(pcmBuffer, 0, packetBytes, VSinkProtocol.HEADER_SIZE, read)
 
-                    try { udpSocket?.send(DatagramPacket(packetBytes, packetBytes.size, p2pSubnetBcast, VSinkProtocol.AUDIO_PORT)) } catch (_: Exception) { }
+                    try { udpSocket?.send(DatagramPacket(packetBytes, packetBytes.size, p2pBcast, VSinkProtocol.AUDIO_PORT)) } catch (_: Exception) { }
                     try { udpSocket?.send(DatagramPacket(packetBytes, packetBytes.size, globalBcast, VSinkProtocol.AUDIO_PORT)) } catch (_: Exception) { }
 
                     peers.keys.forEach { peerIp ->
@@ -231,7 +186,7 @@ class VSinkHostService : Service() {
                         } catch (_: Exception) { }
                     }
 
-                    if (seq % 15 == 0) {
+                    if (seq % 10 == 0) {
                         syncPeersToUi()
                         VSinkRepository.update {
                             it.copy(rmsAmplitude = rms, packetsCount = seq.toLong())
@@ -256,7 +211,7 @@ class VSinkHostService : Service() {
         udpSocket?.close()
         controlSocket?.close()
         VSinkRepository.update {
-            it.copy(mode = "IDLE", isStreaming = false, isCallPaused = false, isCaptureBlocked = false, rmsAmplitude = 0f, connectedPeers = emptyList(), statusLog = "Sharing stopped.")
+            it.copy(mode = "IDLE", isStreaming = false, isCallPaused = false, rmsAmplitude = 0f, connectedPeers = emptyList(), statusLog = "Sharing stopped.")
         }
         super.onDestroy()
     }

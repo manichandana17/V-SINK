@@ -27,7 +27,6 @@ class VSinkReceiverService : Service() {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var udpSocket: DatagramSocket? = null
-    private var ctrlSocket: DatagramSocket? = null
     private var audioTrack: AudioTrack? = null
     private val jitterQueue = PriorityBlockingQueue<AudioFrame>()
 
@@ -43,8 +42,8 @@ class VSinkReceiverService : Service() {
         val channel = NotificationChannel(channelId, "V-SINK Receiver", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("V-SINK Offline Listener Active")
-            .setContentText("Playing synchronized audio to Bluetooth earbuds")
+            .setContentTitle("V-SINK Listener Active")
+            .setContentText("Receiving synchronized audio over Wi-Fi Direct")
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
             .build()
 
@@ -86,45 +85,27 @@ class VSinkReceiverService : Service() {
 
         audioTrack?.play()
         udpSocket = DatagramSocket(VSinkProtocol.AUDIO_PORT).apply { broadcast = true }
-        ctrlSocket = DatagramSocket(VSinkProtocol.CONTROL_PORT).apply { broadcast = true }
-        NetworkBinder.forceBindProcessAndSocket(this, udpSocket)
-        NetworkBinder.forceBindProcessAndSocket(this, ctrlSocket)
+        NetworkBinder.bindWifi(this, udpSocket)
 
         VSinkRepository.update {
-            it.copy(mode = "RECEIVER", isStreaming = true, statusLog = "Listening on Offline Wi-Fi/P2P...")
+            it.copy(mode = "RECEIVER", isStreaming = true, statusLog = "Listening for Host stream...")
         }
 
-        // Send periodic HELLO & listen for Host VOL / KICK commands
         scope.launch {
+            val ctrlSock = DatagramSocket().apply { broadcast = true }
+            NetworkBinder.bindWifi(this@VSinkReceiverService, ctrlSock)
             val bcast = InetAddress.getByName("255.255.255.255")
             val p2pOwner = InetAddress.getByName("192.168.49.1")
             while (isActive) {
                 try {
                     val btName = VSinkRepository.state.value.activeBtOutput
                     val payload = "HELLO|${Build.MODEL}|$btName".toByteArray()
-                    ctrlSocket?.send(DatagramPacket(payload, payload.size, p2pOwner, VSinkProtocol.CONTROL_PORT))
-                    ctrlSocket?.send(DatagramPacket(payload, payload.size, bcast, VSinkProtocol.CONTROL_PORT))
+                    ctrlSock.send(DatagramPacket(payload, payload.size, p2pOwner, VSinkProtocol.CONTROL_PORT))
+                    ctrlSock.send(DatagramPacket(payload, payload.size, bcast, VSinkProtocol.CONTROL_PORT))
                 } catch (_: Exception) { }
                 delay(1500)
             }
-        }
-
-        scope.launch {
-            val cmdBuf = ByteArray(256)
-            while (isActive) {
-                try {
-                    val pkt = DatagramPacket(cmdBuf, cmdBuf.size)
-                    ctrlSocket?.receive(pkt)
-                    val msg = String(pkt.data, 0, pkt.length)
-                    if (msg.startsWith("VOL|")) {
-                        val v = msg.substringAfter("VOL|").toFloatOrNull()?.coerceIn(0f, 1f)
-                        if (v != null) VSinkRepository.update { it.copy(listenerVolume = v) }
-                    } else if (msg == "KICK") {
-                        VSinkRepository.update { it.copy(statusLog = "Removed by Master Host") }
-                        stopSelf()
-                    }
-                } catch (_: Exception) { }
-            }
+            ctrlSock.close()
         }
 
         scope.launch {
@@ -146,7 +127,7 @@ class VSinkReceiverService : Service() {
                             rxCount++
                             if (rxCount % 15 == 0L) {
                                 VSinkRepository.update {
-                                    it.copy(packetsCount = rxCount, statusLog = "Receiving Offline Live Audio")
+                                    it.copy(packetsCount = rxCount, statusLog = "Receiving Live Audio")
                                 }
                             }
                         }
@@ -160,7 +141,8 @@ class VSinkReceiverService : Service() {
                 val targetFrames = (VSinkRepository.state.value.syncDelayMs / 10).coerceIn(2, 60)
                 if (jitterQueue.size >= targetFrames) {
                     val frame = jitterQueue.poll() ?: continue
-                    audioTrack?.setVolume(VSinkRepository.state.value.listenerVolume)
+                    val vol = VSinkRepository.state.value.listenerVolume
+                    audioTrack?.setVolume(vol)
                     audioTrack?.write(frame.pcm, 0, frame.pcm.size)
 
                     var sum = 0.0
@@ -182,7 +164,6 @@ class VSinkReceiverService : Service() {
         audioTrack?.stop()
         audioTrack?.release()
         udpSocket?.close()
-        ctrlSocket?.close()
         jitterQueue.clear()
         VSinkRepository.update {
             it.copy(mode = "IDLE", isStreaming = false, rmsAmplitude = 0f, statusLog = "Disconnected.")
